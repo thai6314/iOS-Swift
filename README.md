@@ -1,35 +1,23 @@
-# ARC (Automatic Reference Counting) trong Swift
+````markdown
+# ARC trong Swift (Automatic Reference Counting)
 
 ## ARC là gì?
 
-ARC (Automatic Reference Counting) là cơ chế mà Swift sử dụng để tự động quản lý bộ nhớ trong ứng dụng. Thay vì lập trình viên phải tự cấp phát và giải phóng bộ nhớ như trong C/C++, Swift sử dụng cơ chế đếm tham chiếu để theo dõi số lượng tham chiếu mạnh (strong reference) đang trỏ đến một instance của class.
-
-ARC chỉ áp dụng cho kiểu tham chiếu (reference type) như `class`. Nó không áp dụng cho `struct` và `enum` vì đây là các kiểu tham trị (value type) và được quản lý bộ nhớ theo cơ chế khác.
-
-Nhiệm vụ của ARC là đảm bảo rằng:
-
-* Instance không bị giải phóng khi vẫn còn được sử dụng.
-* Instance sẽ được giải phóng ngay khi không còn tham chiếu mạnh nào trỏ tới nó.
+- **ARC (Automatic Reference Counting)** là cơ chế mà Swift sử dụng để theo dõi và quản lý việc sử dụng bộ nhớ của ứng dụng.  
+- Nhiệm vụ của ARC là tự động giải phóng bộ nhớ được sử dụng bởi các instance (thực thể) của một class khi chúng không còn được cần đến nữa, giúp bạn không phải tự quản lý bộ nhớ thủ công.  
+- Cơ chế đếm tham chiếu này chỉ áp dụng cho các instance của class, không áp dụng cho structures (cấu trúc) hay enumerations (liệt kê) vì chúng là kiểu tham trị chứ không phải kiểu tham chiếu.
 
 ---
 
 ## Cơ chế hoạt động của ARC
 
-Khi một instance của class được tạo ra, ARC sẽ:
+- Mỗi khi bạn tạo một instance mới của một class, ARC sẽ cấp phát một phần bộ nhớ để lưu trữ thông tin về kiểu của instance đó và các thuộc tính liên quan.  
+- Để đảm bảo các instance không bị xoá mất khi vẫn còn đang được sử dụng (gây ra lỗi crash ứng dụng), ARC sẽ theo dõi số lượng các thuộc tính, hằng số và biến đang tham chiếu đến từng class instance.  
+- Khi bạn gán một class instance cho một thuộc tính, hằng số hoặc biến, nó sẽ tạo ra một tham chiếu mạnh (strong reference).  
+- ARC sẽ giữ cho instance tồn tại trong bộ nhớ và không giải phóng nó chừng nào vẫn còn tồn tại ít nhất một tham chiếu mạnh trỏ đến nó (tức là count > 0).  
+- Khi không còn tham chiếu mạnh nào (count = 0), ARC sẽ tự động giải phóng bộ nhớ của instance đó để dùng cho các mục đích khác.
 
-1. Cấp phát bộ nhớ cho instance đó.
-2. Bắt đầu theo dõi số lượng tham chiếu mạnh trỏ đến instance.
-
-Mỗi khi bạn gán một instance cho một biến, hằng số hoặc thuộc tính, một tham chiếu mạnh được tạo ra và reference count tăng lên.
-
-Khi một tham chiếu bị huỷ (ví dụ gán bằng nil), reference count giảm xuống.
-
-Khi reference count giảm về 0, ARC sẽ:
-
-* Gọi `deinit`
-* Giải phóng bộ nhớ của instance đó
-
-Ví dụ:
+### Ví dụ minh hoạ cơ bản
 
 ```swift
 class Person {
@@ -37,97 +25,163 @@ class Person {
     
     init(name: String) {
         self.name = name
-        print("\(name) initialized")
+        print("\(name) is initialized")
     }
     
     deinit {
-        print("\(name) deinitialized")
+        print("\(name) is deinitialized")
     }
 }
 
-var p1: Person? = Person(name: "John")
-var p2 = p1
+var person1: Person? = Person(name: "Thai")
+var person2 = person1  // strong reference thứ 2
 
-p1 = nil   // vẫn còn p2 giữ tham chiếu
-p2 = nil   // count = 0 → deinit được gọi
-```
+person1 = nil          // count vẫn > 0 vì person2 còn giữ
+person2 = nil          // count = 0 → deinit được gọi
+````
 
 ---
 
-## Strong Reference Cycle (Vòng lặp tham chiếu mạnh)
+## Nguyên nhân dẫn đến sự cố khi count > 0 và cách khắc phục
 
-Sự cố xảy ra khi reference count không bao giờ giảm về 0. Điều này thường do Strong Reference Cycle (retain cycle).
+* **Nguyên nhân (Strong Reference Cycle - Vòng lặp tham chiếu mạnh):**
+  Sự cố xảy ra khi bộ đếm tham chiếu không bao giờ giảm xuống 0, khiến các instance không bao giờ được giải phóng và gây ra rò rỉ bộ nhớ (memory leak). Điều này xảy ra trong các trường hợp:
 
-Retain cycle xảy ra khi hai hoặc nhiều object giữ tham chiếu mạnh lẫn nhau.
+### 1. Giữa 2 class instance
 
-### 1. Retain cycle giữa hai class
+Hai instance giữ tham chiếu mạnh lẫn nhau, khiến mỗi instance đều giữ cho instance kia tiếp tục "sống".
+
+#### Ví dụ gây memory leak
 
 ```swift
 class Person {
+    let name: String
     var apartment: Apartment?
+    
+    init(name: String) {
+        self.name = name
+    }
+    
+    deinit {
+        print("Person deinit")
+    }
 }
 
 class Apartment {
+    let unit: String
     var tenant: Person?
+    
+    init(unit: String) {
+        self.unit = unit
+    }
+    
+    deinit {
+        print("Apartment deinit")
+    }
+}
+
+var john: Person? = Person(name: "John")
+var unit4A: Apartment? = Apartment(unit: "4A")
+
+john?.apartment = unit4A
+unit4A?.tenant = john
+
+john = nil
+unit4A = nil
+
+// Không có deinit được gọi → memory leak
+```
+
+#### Cách khắc phục bằng `weak`
+
+```swift
+class Apartment {
+    let unit: String
+    weak var tenant: Person?   // chuyển sang weak
+    
+    init(unit: String) {
+        self.unit = unit
+    }
+    
+    deinit {
+        print("Apartment deinit")
+    }
 }
 ```
 
-Nếu:
-
-```swift
-person.apartment = apartment
-apartment.tenant = person
-```
-
-Ta có:
-
-```
-Person → Apartment
-Apartment → Person
-```
-
-Cả hai giữ nhau mạnh, nên không bao giờ được giải phóng.
+Khi đó, vòng lặp bị phá vỡ và ARC có thể giải phóng bộ nhớ.
 
 ---
 
-### 2. Retain cycle giữa class và closure
+### 2. Giữa class instance và closure
 
-Closure là một kiểu tham chiếu. Nếu closure được lưu trữ trong một class và bên trong closure lại sử dụng `self`, retain cycle sẽ xảy ra.
+Khi bạn gán một closure cho một thuộc tính của class instance, và bên trong closure đó lại truy cập vào instance (ví dụ gọi `self.someProperty` hoặc `self.someMethod()`).
+
+Do closure cũng là một kiểu tham chiếu, nó sẽ "bắt giữ" (capture) `self`, tạo ra vòng lặp tham chiếu mạnh với class instance.
+
+#### Ví dụ gây retain cycle
 
 ```swift
-class Example {
-    var closure: (() -> Void)?
+class ViewModel {
+    var onComplete: (() -> Void)?
     
-    func setup() {
-        closure = {
+    func doSomething() {
+        onComplete = {
+            print(self) // self bị capture mạnh
+        }
+    }
+    
+    deinit {
+        print("ViewModel deinit")
+    }
+}
+```
+
+#### Cách khắc phục bằng capture list
+
+```swift
+class ViewModel {
+    var onComplete: (() -> Void)?
+    
+    func doSomething() {
+        onComplete = { [weak self] in
+            guard let self = self else { return }
             print(self)
         }
     }
 }
 ```
 
-Lúc này:
+Hoặc:
 
+```swift
+onComplete = { [unowned self] in
+    print(self)
+}
 ```
-Example → closure
-closure → self (Example)
-```
-
-Tạo thành vòng lặp tham chiếu mạnh.
 
 ---
 
-## Cách khắc phục Retain Cycle
+## Weak, Unowned, Strong là gì? Phân biệt và cách sử dụng
 
-### 1. Sử dụng weak
+### 1. Strong (Tham chiếu mạnh)
 
-Weak reference không giữ mạnh object.
+* Là gì: Là kiểu tham chiếu mặc định. Nó giữ chặt instance và không cho phép instance bị giải phóng chừng nào tham chiếu này còn tồn tại.
 
-* Phải khai báo là `var`
-* Luôn là optional
-* Tự động được gán nil khi object bị huỷ
+```swift
+var person: Person? = Person(name: "A") // strong mặc định
+```
 
-Ví dụ:
+---
+
+### 2. Weak (Tham chiếu yếu)
+
+* Là gì: Là tham chiếu không giữ chặt instance, do đó không ngăn cản ARC giải phóng instance mà nó đang trỏ tới.
+* Đặc điểm:
+
+  * ARC sẽ tự động gán giá trị của nó thành `nil` khi instance bị huỷ.
+  * Phải khai báo là `var`.
+  * Luôn là optional.
 
 ```swift
 class Apartment {
@@ -135,118 +189,65 @@ class Apartment {
 }
 ```
 
-Weak thường dùng cho delegate.
+#### Khi nào dùng weak?
 
-```swift
-protocol SomeDelegate: AnyObject
+Dùng khi instance mà nó tham chiếu tới có vòng đời ngắn hơn (có khả năng bị giải phóng trước).
 
-class Child {
-    weak var delegate: SomeDelegate?
-}
-```
+Ví dụ: Một căn hộ có thể không có người thuê → `tenant` nên là `weak`.
 
 ---
 
-### 2. Sử dụng unowned
+### 3. Unowned (Tham chiếu không sở hữu)
 
-Unowned cũng không giữ mạnh object nhưng không phải optional (thường).
+* Là gì: Giống như weak, nó không giữ chặt instance.
+* Đặc điểm:
 
-Nếu truy cập vào unowned sau khi object bị huỷ, chương trình sẽ crash runtime.
+  * Không tự động gán thành nil.
+  * Thường không phải optional.
+  * Nếu truy cập sau khi instance đã bị giải phóng → runtime error.
 
 ```swift
+class Customer {
+    let name: String
+    init(name: String) {
+        self.name = name
+    }
+}
+
 class CreditCard {
+    let number: UInt64
     unowned let customer: Customer
+    
+    init(number: UInt64, customer: Customer) {
+        self.number = number
+        self.customer = customer
+    }
 }
 ```
 
-Dùng khi bạn chắc chắn object được tham chiếu luôn tồn tại lâu hơn hoặc bằng vòng đời của object hiện tại.
+#### Khi nào dùng unowned?
+
+Dùng khi:
+
+* Instance được tham chiếu có vòng đời bằng hoặc dài hơn.
+* Bạn chắc chắn rằng tham chiếu này luôn hợp lệ.
+
+Ví dụ: Thẻ tín dụng luôn phải thuộc về một khách hàng → dùng `unowned`.
 
 ---
 
-### 3. Sử dụng Capture List trong closure
+# Tổng kết
 
-```swift
-closure = { [weak self] in
-    self?.doSomething()
-}
-```
+* ARC tự động quản lý bộ nhớ cho **class instance** bằng cách đếm số lượng strong reference.
+* Memory leak xảy ra khi có **Strong Reference Cycle**.
+* Cách phá vòng lặp:
 
-Hoặc:
-
-```swift
-closure = { [unowned self] in
-    doSomething()
-}
-```
-
-Capture list giúp phá vỡ retain cycle giữa class và closure.
+  * Dùng `weak`
+  * Dùng `unowned`
+  * Dùng capture list trong closure
+* Hiểu rõ sự khác nhau giữa `strong`, `weak`, `unowned` là nền tảng quan trọng khi làm việc với iOS và Swift.
 
 ---
 
-## Strong vs Weak vs Unowned
-
-| Loại    | Giữ mạnh object | Có thể nil     | Khi nào dùng                      |
-| ------- | --------------- | -------------- | --------------------------------- |
-| strong  | Có              | Không          | Mặc định                          |
-| weak    | Không           | Có             | Khi object có thể bị huỷ trước    |
-| unowned | Không           | Không (thường) | Khi chắc chắn object luôn tồn tại |
-
----
-
-## Các trường hợp dễ gây retain cycle trong iOS
-
-1. Delegate không khai báo weak
-2. Repeating Timer giữ self
-3. Combine sink giữ self
-4. NotificationCenter không remove observer
-5. Singleton giữ reference đến ViewController
-6. Closure async capture self mạnh
-
-Ví dụ Timer gây retain cycle:
-
-```swift
-Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-    self.count += 1
-}
 ```
-
-Sửa:
-
-```swift
-Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-    self?.count += 1
-}
 ```
-
----
-
-## Debug ARC và Memory Leak
-
-Cách đơn giản nhất để kiểm tra retain cycle:
-
-```swift
-deinit {
-    print("Deinit called")
-}
-```
-
-Nếu `deinit` không được gọi khi object đáng lẽ phải bị huỷ, rất có thể bạn đang gặp retain cycle.
-
-Ngoài ra có thể sử dụng:
-
-* Xcode Memory Graph Debugger
-* Instruments – Leaks
-
-Memory Graph sẽ hiển thị đường dẫn strong reference đang giữ object.
-
----
-
-## Kết luận
-
-ARC là cơ chế tự động quản lý bộ nhớ trong Swift dựa trên việc đếm số lượng strong reference đến một instance.
-
-Retain cycle xảy ra khi có vòng lặp strong reference khiến reference count không bao giờ về 0.
-
-Giải pháp là sử dụng weak, unowned hoặc closure capture list để phá vỡ vòng lặp đó.
-
-Hiểu rõ cách hoạt động của ARC và ownership graph sẽ giúp bạn tránh memory leak, tối ưu hiệu năng và xây dựng ứng dụng iOS ổn định hơn.
